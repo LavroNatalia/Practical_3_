@@ -1,143 +1,145 @@
 import logging
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from settings.db import get_db
-from models.product import Product
 from schemas.product import ProductCreate, ProductRead, ProductUpdate
+from services.products import ProductService, get_product_service
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
-SessionDepend = Annotated[AsyncSession, Depends(get_db)]
 
-
-@router.get("/", response_model=list[ProductRead])
-async def get_products(session: SessionDepend):
+@router.get(
+    path="/",
+    response_model=list[ProductRead],
+)
+async def get_products(
+    product_service: ProductService = Depends(get_product_service),
+):
     try:
-        result = await session.execute(select(Product))
-        return result.scalars().all()
+        return await product_service.get_all()
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Failed to get products")
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get products",
         ) from exc
 
 
-@router.get("/{product_id}", response_model=ProductRead)
-async def get_product(product_id: int, session: SessionDepend):
+@router.get(
+    path="/{product_id}",
+    response_model=ProductRead,
+)
+async def get_product(
+    product_id: int,
+    product_service: ProductService = Depends(get_product_service),
+):
     try:
-        product = await session.get(Product, product_id)
+        product = await product_service.get_by_id(
+            product_id=product_id
+        )
 
         if not product:
             raise HTTPException(
-                status_code=404,
+                status_code=status.HTTP_404_NOT_FOUND,
                 detail="Product not found",
             )
 
         return product
+
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Failed to get product")
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get product",
         ) from exc
 
 
 @router.post(
-    "/",
+    path="/",
     response_model=ProductRead,
-    status_code=201,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_product(
     product_data: ProductCreate,
-    session: SessionDepend,
+    product_service: ProductService = Depends(get_product_service),
 ):
     try:
-        new_product = Product(**product_data.model_dump())
-        session.add(new_product)
-        await session.commit()
-        await session.refresh(new_product)
-        return new_product
+        return await product_service.create(data=product_data)
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Failed to create product")
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create product",
         ) from exc
 
 
-@router.put("/{product_id}", response_model=ProductRead)
+@router.put(
+    path="/{product_id}",
+    response_model=ProductRead,
+)
 async def update_product(
     product_id: int,
     product_update: ProductUpdate,
-    session: SessionDepend,
+    product_service: ProductService = Depends(get_product_service),
 ):
     try:
-        product = await session.get(Product, product_id)
+        product = await product_service.update(
+            product_id=product_id,
+            data=product_update,
+        )
 
         if not product:
             raise HTTPException(
-                status_code=404,
+                status_code=status.HTTP_404_NOT_FOUND,
                 detail="Product not found",
             )
 
-        for field, value in product_update.model_dump(
-            exclude_unset=True
-        ).items():
-            if value is None and field != "description":
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{field} cannot be null",
-                )
-            setattr(product, field, value)
-
-        await session.commit()
-        await session.refresh(product)
         return product
+
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Failed to update product")
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to update product",
         ) from exc
 
 
-@router.delete("/{product_id}", status_code=204)
+@router.delete(
+    path="/{product_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
 async def delete_product(
     product_id: int,
-    session: SessionDepend,
+    product_service: ProductService = Depends(get_product_service),
 ):
     try:
-        product = await session.get(Product, product_id)
+        deleted = await product_service.delete(
+            product_id=product_id
+        )
 
-        if not product:
+        if not deleted:
             raise HTTPException(
-                status_code=404,
+                status_code=status.HTTP_404_NOT_FOUND,
                 detail="Product not found",
             )
 
-        await session.delete(product)
-        await session.commit()
         return None
+
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Failed to delete product")
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to delete product",
         ) from exc
